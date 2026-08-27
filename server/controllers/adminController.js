@@ -1158,6 +1158,50 @@ module.exports.deleteWithdrawal = async (req, res) => {
 // ************************* WALLETS *************************
 
 // GET /wallets
+// ************************* WALLETS *************************
+
+function mapWallet(w) {
+  if (!w) return null;
+  return {
+    _id: w._id,
+    bank_name: w.bank_name || '',
+    account_name: w.account_name || '',
+    account_no: w.account_no || '',
+    sortcode: w.sortcode || '',
+    swift_code: w.swift_code || '',
+    btc_address: w.btc_address || '',
+    btc_image: w.btc_image || null,
+    eth_address: w.eth_address || '',
+    eth_image: w.eth_image || null,
+    usdt_address: w.usdt_address || '',
+    usdt_image: w.usdt_image || null,
+    cashapp: w.cashapp || '',
+    cashapp_image: w.cashapp_image || null,
+    paypal: w.paypal || '',
+    paypal_image: w.paypal_image || null,
+    solana_address: w.solana_address || '',
+    solana_image: w.solana_image || null,
+    tron_address: w.tron_address || '',
+    tron_image: w.tron_image || null,
+    xrp_address: w.xrp_address || '',
+    xrp_image: w.xrp_image || null,
+    updatedBy: w.updatedBy
+      ? {
+          _id: w.updatedBy._id,
+          fullname: w.updatedBy.fullname || '',
+          email: w.updatedBy.email || ''
+        }
+      : null,
+    createdAt: w.createdAt,
+    updatedAt: w.updatedAt
+  };
+}
+
+function fileUrl(file) {
+  if (!file) return null;
+  return file.path || file.secure_url || file.url || null;
+}
+
 module.exports.allWalletPage = async (req, res) => {
   try {
     const wallets = await Wallet.find()
@@ -1171,33 +1215,7 @@ module.exports.allWalletPage = async (req, res) => {
 
     return res.status(200).json({
       success: true,
-      wallets: wallets.map((w) => ({
-        _id: w._id,
-        bank_name: w.bank_name || '',
-        account_name: w.account_name || '',
-        account_no: w.account_no || '',
-        sortcode: w.sortcode || '',
-        swift_code: w.swift_code || '',
-        btc_address: w.btc_address || '',
-        btc_image: w.btc_image || null,
-        eth_address: w.eth_address || '',
-        eth_image: w.eth_image || null,
-        usdt_address: w.usdt_address || '',
-        usdt_image: w.usdt_image || null,
-        cashapp: w.cashapp || '',
-        cashapp_image: w.cashapp_image || null,
-        paypal: w.paypal || '',
-        paypal_image: w.paypal_image || null,
-        updatedBy: w.updatedBy
-          ? {
-              _id: w.updatedBy._id,
-              fullname: w.updatedBy.fullname || '',
-              email: w.updatedBy.email || ''
-            }
-          : null,
-        createdAt: w.createdAt,
-        updatedAt: w.updatedAt
-      })),
+      wallets: wallets.map(mapWallet),
       admin: {
         _id: req.user._id,
         fullname: req.user.fullname || '',
@@ -1229,27 +1247,7 @@ module.exports.viewWallet = async (req, res) => {
 
     return res.status(200).json({
       success: true,
-      wallet: {
-        _id: wallet._id,
-        bank_name: wallet.bank_name || '',
-        account_name: wallet.account_name || '',
-        account_no: wallet.account_no || '',
-        sortcode: wallet.sortcode || '',
-        swift_code: wallet.swift_code || '',
-        btc_address: wallet.btc_address || '',
-        btc_image: wallet.btc_image || null,
-        eth_address: wallet.eth_address || '',
-        eth_image: wallet.eth_image || null,
-        usdt_address: wallet.usdt_address || '',
-        usdt_image: wallet.usdt_image || null,
-        cashapp: wallet.cashapp || '',
-        cashapp_image: wallet.cashapp_image || null,
-        paypal: wallet.paypal || '',
-        paypal_image: wallet.paypal_image || null,
-        updatedBy: wallet.updatedBy || null,
-        createdAt: wallet.createdAt,
-        updatedAt: wallet.updatedAt
-      },
+      wallet: mapWallet(wallet),
       admin: {
         _id: req.user._id,
         fullname: req.user.fullname || '',
@@ -1283,7 +1281,6 @@ module.exports.editWallet = async (req, res) => {
   }
 };
 
-// POST /edit-wallet/:id  (multipart — matches upload.fields)
 module.exports.updateWallet = async (req, res) => {
   try {
     const existingWallet = await Wallet.findById(req.params.id);
@@ -1302,25 +1299,21 @@ module.exports.updateWallet = async (req, res) => {
       usdt_address: req.body.usdt_address !== undefined ? req.body.usdt_address : existingWallet.usdt_address,
       cashapp: req.body.cashapp !== undefined ? req.body.cashapp : existingWallet.cashapp,
       paypal: req.body.paypal !== undefined ? req.body.paypal : existingWallet.paypal,
+      solana_address: req.body.solana_address !== undefined ? req.body.solana_address : existingWallet.solana_address,
+      tron_address: req.body.tron_address !== undefined ? req.body.tron_address : existingWallet.tron_address,
+      xrp_address: req.body.xrp_address !== undefined ? req.body.xrp_address : existingWallet.xrp_address,
       updatedBy: req.user._id
     };
 
     const files = req.files || {};
-    if (files.btc_image && files.btc_image[0]) {
-      updateData.btc_image = files.btc_image[0].path || files.btc_image[0].secure_url || files.btc_image[0].url;
-    }
-    if (files.eth_image && files.eth_image[0]) {
-      updateData.eth_image = files.eth_image[0].path || files.eth_image[0].secure_url || files.eth_image[0].url;
-    }
-    if (files.usdt_image && files.usdt_image[0]) {
-      updateData.usdt_image = files.usdt_image[0].path || files.usdt_image[0].secure_url || files.usdt_image[0].url;
-    }
-    if (files.cashapp_image && files.cashapp_image[0]) {
-      updateData.cashapp_image = files.cashapp_image[0].path || files.cashapp_image[0].secure_url || files.cashapp_image[0].url;
-    }
-    if (files.paypal_image && files.paypal_image[0]) {
-      updateData.paypal_image = files.paypal_image[0].path || files.paypal_image[0].secure_url || files.paypal_image[0].url;
-    }
+    if (files.btc_image && files.btc_image[0]) updateData.btc_image = fileUrl(files.btc_image[0]);
+    if (files.eth_image && files.eth_image[0]) updateData.eth_image = fileUrl(files.eth_image[0]);
+    if (files.usdt_image && files.usdt_image[0]) updateData.usdt_image = fileUrl(files.usdt_image[0]);
+    if (files.cashapp_image && files.cashapp_image[0]) updateData.cashapp_image = fileUrl(files.cashapp_image[0]);
+    if (files.paypal_image && files.paypal_image[0]) updateData.paypal_image = fileUrl(files.paypal_image[0]);
+    if (files.solana_image && files.solana_image[0]) updateData.solana_image = fileUrl(files.solana_image[0]);
+    if (files.tron_image && files.tron_image[0]) updateData.tron_image = fileUrl(files.tron_image[0]);
+    if (files.xrp_image && files.xrp_image[0]) updateData.xrp_image = fileUrl(files.xrp_image[0]);
 
     const updatedWallet = await Wallet.findByIdAndUpdate(
       req.params.id,
@@ -1375,7 +1368,6 @@ module.exports.addWalletPage = async (req, res) => {
   }
 };
 
-// POST /add-wallet
 module.exports.addWallet_post = async (req, res) => {
   try {
     const files = req.files || {};
@@ -1390,22 +1382,18 @@ module.exports.addWallet_post = async (req, res) => {
       usdt_address: req.body.usdt_address || '',
       cashapp: req.body.cashapp || '',
       paypal: req.body.paypal || '',
+      solana_address: req.body.solana_address || '',
+      tron_address: req.body.tron_address || '',
+      xrp_address: req.body.xrp_address || '',
       updatedBy: req.user._id,
-      btc_image: files.btc_image && files.btc_image[0]
-        ? (files.btc_image[0].path || files.btc_image[0].secure_url || files.btc_image[0].url)
-        : null,
-      eth_image: files.eth_image && files.eth_image[0]
-        ? (files.eth_image[0].path || files.eth_image[0].secure_url || files.eth_image[0].url)
-        : null,
-      usdt_image: files.usdt_image && files.usdt_image[0]
-        ? (files.usdt_image[0].path || files.usdt_image[0].secure_url || files.usdt_image[0].url)
-        : null,
-      cashapp_image: files.cashapp_image && files.cashapp_image[0]
-        ? (files.cashapp_image[0].path || files.cashapp_image[0].secure_url || files.cashapp_image[0].url)
-        : null,
-      paypal_image: files.paypal_image && files.paypal_image[0]
-        ? (files.paypal_image[0].path || files.paypal_image[0].secure_url || files.paypal_image[0].url)
-        : null
+      btc_image: fileUrl(files.btc_image && files.btc_image[0]),
+      eth_image: fileUrl(files.eth_image && files.eth_image[0]),
+      usdt_image: fileUrl(files.usdt_image && files.usdt_image[0]),
+      cashapp_image: fileUrl(files.cashapp_image && files.cashapp_image[0]),
+      paypal_image: fileUrl(files.paypal_image && files.paypal_image[0]),
+      solana_image: fileUrl(files.solana_image && files.solana_image[0]),
+      tron_image: fileUrl(files.tron_image && files.tron_image[0]),
+      xrp_image: fileUrl(files.xrp_image && files.xrp_image[0])
     };
 
     const newWallet = await Wallet.create(walletData);

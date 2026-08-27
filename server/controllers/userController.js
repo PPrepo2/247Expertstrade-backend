@@ -908,22 +908,28 @@ module.exports.paymentPage = async (req, res) => {
       amount: pending.amount,
       payment_method: pending.payment_method,
       wallet: {
-        bank_name: wallet.bank_name || '',
-        account_name: wallet.account_name || '',
-        account_no: wallet.account_no || '',
-        sortcode: wallet.sortcode || '',
-        swift_code: wallet.swift_code || '',
-        btc_address: wallet.btc_address || '',
-        btc_image: wallet.btc_image || '',
-        eth_address: wallet.eth_address || '',
-        eth_image: wallet.eth_image || '',
-        usdt_address: wallet.usdt_address || '',
-        usdt_image: wallet.usdt_image || '',
-        cashapp: wallet.cashapp || '',
-        cashapp_image: wallet.cashapp_image || '',
-        paypal: wallet.paypal || '',
-        paypal_image: wallet.paypal_image || ''
-      }
+  bank_name: wallet.bank_name || '',
+  account_name: wallet.account_name || '',
+  account_no: wallet.account_no || '',
+  sortcode: wallet.sortcode || '',
+  swift_code: wallet.swift_code || '',
+  btc_address: wallet.btc_address || '',
+  btc_image: wallet.btc_image || '',
+  eth_address: wallet.eth_address || '',
+  eth_image: wallet.eth_image || '',
+  usdt_address: wallet.usdt_address || '',
+  usdt_image: wallet.usdt_image || '',
+  cashapp: wallet.cashapp || '',
+  cashapp_image: wallet.cashapp_image || '',
+  paypal: wallet.paypal || '',
+  paypal_image: wallet.paypal_image || '',
+  solana_address: wallet.solana_address || '',
+  solana_image: wallet.solana_image || '',
+  tron_address: wallet.tron_address || '',
+  tron_image: wallet.tron_image || '',
+  xrp_address: wallet.xrp_address || '',
+  xrp_image: wallet.xrp_image || ''
+}
     });
   } catch (err) {
     console.error('paymentPage error:', err);

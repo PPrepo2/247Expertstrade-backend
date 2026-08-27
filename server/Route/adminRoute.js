@@ -73,6 +73,9 @@ router.post('/edit-wallet/:id', upload.fields([
   { name: 'usdt_image', maxCount: 1 },
   { name: 'cashapp_image', maxCount: 1 },
   { name: 'paypal_image', maxCount: 1 },
+  { name: 'solana_image', maxCount: 1 },
+  { name: 'tron_image', maxCount: 1 },
+  { name: 'xrp_image', maxCount: 1 }
 ]), adminController.updateWallet);
 
 // New: Add wallet with image upload
@@ -83,6 +86,9 @@ router.post('/add-wallet', upload.fields([
   { name: 'usdt_image', maxCount: 1 },
   { name: 'cashapp_image', maxCount: 1 },
   { name: 'paypal_image', maxCount: 1 },
+  { name: 'solana_image', maxCount: 1 },
+  { name: 'tron_image', maxCount: 1 },
+  { name: 'xrp_image', maxCount: 1 }
 ]), adminController.addWallet_post);
 
 router.delete('/deleteWallet/:id', adminController.deleteWallet);
