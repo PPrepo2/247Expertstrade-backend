@@ -19,6 +19,16 @@ const storage = new CloudinaryStorage({
 
 const upload = multer({ storage });
 
+const emailImageStorage = new CloudinaryStorage({
+  cloudinary: cloudinary,
+  params: {
+    folder: '247expertstrade/email',
+    allowed_formats: ['jpg', 'jpeg', 'png', 'gif', 'webp'],
+    public_id: (req, file) => `email_${Date.now()}_${Math.round(Math.random()*1e6)}`
+  }
+});
+const uploadEmailImage = multer({ storage: emailImageStorage });
+
 const adminController = require('../controllers/adminController');
 
 //************************************* */  Admin Dashboard  routes**********************//
@@ -105,5 +115,11 @@ router.delete('/deleteVerify/:id', adminController.deleteVerify);
 router.delete('/deleteUser/:id', adminController.deletePage);
 router.delete('/deleteDeposit/:id', adminController.deleteDeposit);
 
+
+
+// ************************************** SEND EMAIL ***************************//
+router.get('/users-emails', adminController.getUsersEmails);
+router.post('/send-email', adminController.sendAdminEmail);
+router.post('/upload-email-image', uploadEmailImage.single('image'), adminController.uploadEmailImage);
 
 module.exports = router;

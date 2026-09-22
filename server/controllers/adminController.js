@@ -8,8 +8,52 @@ const Verification = require('../Model/Verification');
 const Withdraw = require('../Model/widthdrawSchema'); // adjust path to your file
 const nodemailer = require('nodemailer');
 const cloudinary = require('cloudinary').v2;
-const { Resend } = require('resend');
-const resend = new Resend(process.env.RESEND_API_KEY);
+// Bird.com email provider (exact config from reference)
+const BIRD_API_KEY = process.env.BIRD_API_KEY || '';
+const FROM_EMAIL = process.env.FROM_EMAIL || 'support@247expertstrade.com';
+const FROM_NAME = process.env.FROM_NAME || '247Experts Trade';
+/** Infer Bird regional API host from key prefix (bk_us1_... / bk_eu1_...) */
+function birdBaseUrl() {
+  const key = String(BIRD_API_KEY || '');
+  if (key.includes('_us1_') || key.startsWith('bk_eu1')) return 'https://us1.platform.bird.com';
+  return 'https://us1.platform.bird.com';
+}
+async function sendMail(to, subject, html) {
+  if (!BIRD_API_KEY) {
+    console.warn('BIRD_API_KEY not set – email not sent. Subject:', subject, 'To:', to);
+    return { id: 'dev-skip' };
+  }
+  const fromEmail = String(FROM_EMAIL || '').trim();
+  const payload = {
+    from: { email: fromEmail, name: FROM_NAME },
+    to: [String(to).trim()],
+    subject: String(subject || ''),
+    html: String(html || ''),
+    category: 'transactional',
+  };
+  const url = birdBaseUrl() + '/v1/email/messages';
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: {
+      Authorization: 'Bearer ' + BIRD_API_KEY,
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: JSON.stringify(payload),
+  });
+  const textRes = await res.text();
+  let data = null;
+  try { data = textRes ? JSON.parse(textRes) : null; } catch (_) { data = { raw: textRes }; }
+  if (!res.ok) {
+    const msg = (data && (data.message || data.error || data.detail)) || textRes || res.statusText;
+    console.error('Bird email failed:', res.status, msg);
+    const err = new Error(typeof msg === 'string' ? msg : 'Bird email send failed');
+    err.status = res.status;
+    err.data = data;
+    throw err;
+  }
+  return data || { id: 'bird-ok' };
+}
 
 // Configure Cloudinary
 cloudinary.config({
@@ -278,7 +322,6 @@ module.exports.editUser_post = async (req, res) => {
     if (tel !== undefined) user.tel = String(tel).trim();
     if (country !== undefined) user.country = String(country).trim();
     if (gender !== undefined) user.gender = String(gender).trim();
-    if (balance !== undefined) user.balance = String(balance);
     if (bonus !== undefined) user.bonus = String(bonus);
     if (profit !== undefined) user.profit = String(profit);
     if (verifiedStatus !== undefined) user.verifiedStatus = String(verifiedStatus);
@@ -299,6 +342,25 @@ module.exports.editUser_post = async (req, res) => {
     // Optional password change (plain text — matches your User.login)
     if (password && String(password).trim() !== '') {
       user.password = String(password).trim();
+    }
+
+    // When balance is updated from 0.00 (or first time) create an approved Express Deposit
+    const prevBalance = parseFloat(String(user.balance || '0').replace(/,/g, '')) || 0;
+    if (balance !== undefined) {
+      const newBalance = parseFloat(String(balance).replace(/,/g, '')) || 0;
+      user.balance = String(balance);
+      if (prevBalance === 0 && newBalance > 0) {
+        const deposit = await Deposit.create({
+          type: 'Deposit',
+          amount: String(newBalance.toFixed(2)),
+          payment_method: 'express deposit',
+          status: 'approved',
+          narration: 'Express deposit (admin balance update)',
+          owner: user._id
+        });
+        if (!Array.isArray(user.deposits)) user.deposits = [];
+        user.deposits.push(deposit._id);
+      }
     }
 
     await user.save();
@@ -349,17 +411,14 @@ module.exports.suspendUser = async (req, res) => {
     user.isSuspended = !user.isSuspended;
     await user.save();
 
-    // Send email via Resend (unchanged)
+    // Send email via Bird.com
     const status = user.isSuspended ? 'suspended' : 'reactivated';
 
-    await resend.emails.send({
-      from: 'support@swiftscapitals.com',
-      to: user.email,
-      subject: `Account ${status.charAt(0).toUpperCase() + status.slice(1)}`,
-      html: `
+    try {
+      const html = `
         <div style="font-family: Arial, sans-serif; color: #333; max-width: 600px; margin: 0 auto; padding: 20px;">
           <h2>Account ${status}</h2>
-          <p>Hello ${user.firstname || 'User'},</p>
+          <p>Hello ${user.fullname || user.firstname || 'User'},</p>
           <p>Your account has been <strong>${status}</strong>.</p>
           ${
             user.isSuspended
@@ -372,8 +431,11 @@ module.exports.suspendUser = async (req, res) => {
             Status updated on ${new Date().toLocaleString()}
           </p>
         </div>
-      `
-    });
+      `;
+      await sendMail(user.email, `Account ${status.charAt(0).toUpperCase() + status.slice(1)}`, html);
+    } catch (mailErr) {
+      console.error('Suspend email error:', mailErr.message);
+    }
 
     return res.status(200).json({
       success: true,
@@ -1701,5 +1763,148 @@ module.exports.deleteVerify = async (req, res) => {
       success: false,
       message: 'Failed to delete verification'
     });
+  }
+};
+
+// *********************** ADMIN SEND EMAIL ***********************
+module.exports.getUsersEmails = async (req, res) => {
+  try {
+    const users = await User.find({}).select('fullname email').sort({ fullname: 1 }).lean();
+    return res.status(200).json({
+      success: true,
+      users: users.map(u => ({
+        _id: u._id,
+        fullname: u.fullname || '',
+        email: u.email || ''
+      }))
+    });
+  } catch (err) {
+    console.error('getUsersEmails error:', err);
+    return res.status(500).json({ success: false, message: 'Server error' });
+  }
+};
+
+module.exports.uploadEmailImage = async (req, res) => {
+  try {
+    if (!req.file) {
+      return res.status(400).json({ success: false, message: 'No image uploaded' });
+    }
+    const url = req.file.path || req.file.secure_url || (req.file.url) || '';
+    return res.status(200).json({ success: true, url });
+  } catch (err) {
+    console.error('uploadEmailImage error:', err);
+    return res.status(500).json({ success: false, message: err.message || 'Upload failed' });
+  }
+};
+
+function buildEmailLayout(layout, subject, messageHtml, logoUrl) {
+  const logo = logoUrl || 'https://247expertstrade.com/assets/img/logo.png';
+  const signature = `<p style="margin-top:28px;font-size:16px;">Love,<br><br><strong>The 247Experts Trade Team</strong></p>`;
+  const footer = `
+    <tr><td style="padding:20px 30px;border-top:1px solid #e3e3e3;color:#979797;font-size:12px;text-align:center;">
+      <p style="margin:0 0 6px;">© ${new Date().getFullYear()} 247Experts Trade. All rights reserved.</p>
+      <p style="margin:0;">support@247expertstrade.com</p>
+    </td></tr>`;
+
+  if (layout === '2') {
+    // Clean modern dark accent
+    return `<!DOCTYPE html><html><body style="margin:0;padding:0;background:#f0f2f5;font-family:Arial,Helvetica,sans-serif">
+<table width="100%" cellpadding="0" cellspacing="0" style="background:#f0f2f5;padding:24px 12px">
+<tr><td align="center">
+<table width="600" cellpadding="0" cellspacing="0" style="background:#fff;border-radius:12px;overflow:hidden;box-shadow:0 2px 12px rgba(0,0,0,.08)">
+<tr><td style="padding:24px;text-align:center;background:#0d1b2a">
+<img src="${logo}" alt="247Experts Trade" width="160" style="display:block;margin:0 auto">
+</td></tr>
+<tr><td style="padding:28px 32px;color:#222">
+<h2 style="margin:0 0 16px;font-size:22px;color:#0d1b2a">${subject}</h2>
+<div style="font-size:16px;line-height:1.6;color:#333">${messageHtml}</div>
+${signature}
+</td></tr>
+${footer}
+</table></td></tr></table></body></html>`;
+  }
+  if (layout === '3') {
+    // Minimal light with accent bar
+    return `<!DOCTYPE html><html><body style="margin:0;padding:0;background:#eef2ff;font-family:Georgia,serif">
+<table width="100%" cellpadding="0" cellspacing="0" style="background:#eef2ff;padding:24px 12px">
+<tr><td align="center">
+<table width="600" cellpadding="0" cellspacing="0" style="background:#fff;border-radius:4px;overflow:hidden;border:1px solid #ddd">
+<tr><td style="height:6px;background:linear-gradient(90deg,#2597c7,#3F3EED)"></td></tr>
+<tr><td style="padding:24px 28px;text-align:center">
+<img src="${logo}" alt="247Experts Trade" width="150" style="display:block;margin:0 auto 12px">
+</td></tr>
+<tr><td style="padding:8px 32px 28px;color:#222">
+<h2 style="margin:0 0 18px;font-size:20px;font-weight:600">${subject}</h2>
+<div style="font-size:16px;line-height:1.65;color:#333">${messageHtml}</div>
+${signature}
+</td></tr>
+${footer}
+</table></td></tr></table></body></html>`;
+  }
+  // Default layout 1 – classic (similar to reference)
+  return `<!DOCTYPE html><html><body style="margin:0;padding:0;background:#eff1ff;font-family:Arial,Helvetica,sans-serif">
+<table width="100%" cellpadding="0" cellspacing="0" style="background:#eff1ff;padding:24px 12px">
+<tr><td align="center">
+<table width="590" cellpadding="0" cellspacing="0" style="background:#fff;border-radius:8px;overflow:hidden">
+<tr><td style="padding:28px 24px;text-align:center;background:#eff1ff">
+<img src="${logo}" alt="247Experts Trade" width="180" style="display:block;margin:0 auto">
+</td></tr>
+<tr><td style="padding:20px 30px">
+<p style="font-size:18px;margin:0 0 12px">Hi there,</p>
+<p style="font-size:16px;line-height:1.5;color:#333;font-weight:600">${subject}</p>
+<div style="font-size:16px;line-height:1.5;color:#333">${messageHtml}</div>
+${signature}
+</td></tr>
+${footer}
+</table></td></tr></table></body></html>`;
+}
+
+module.exports.sendAdminEmail = async (req, res) => {
+  try {
+    const { subject, message, layout, sendToAll, userIds } = req.body || {};
+    if (!subject || !message) {
+      return res.status(400).json({ success: false, message: 'Subject and message are required' });
+    }
+
+    let recipients = [];
+    if (sendToAll === true || sendToAll === 'true') {
+      const all = await User.find({}).select('email fullname').lean();
+      recipients = all.filter(u => u.email).map(u => ({ email: u.email, name: u.fullname || '' }));
+    } else if (Array.isArray(userIds) && userIds.length) {
+      const users = await User.find({ _id: { $in: userIds } }).select('email fullname').lean();
+      recipients = users.filter(u => u.email).map(u => ({ email: u.email, name: u.fullname || '' }));
+    } else if (req.body.email) {
+      recipients = [{ email: String(req.body.email).trim(), name: '' }];
+    }
+
+    if (!recipients.length) {
+      return res.status(400).json({ success: false, message: 'No recipients selected' });
+    }
+
+    const layoutKey = String(layout || '1');
+    const html = buildEmailLayout(layoutKey, String(subject), String(message));
+
+    const results = [];
+    for (const r of recipients) {
+      try {
+        await sendMail(r.email, String(subject), html);
+        results.push({ email: r.email, ok: true });
+      } catch (e) {
+        console.error('send to', r.email, e.message);
+        results.push({ email: r.email, ok: false, error: e.message });
+      }
+    }
+
+    const failed = results.filter(x => !x.ok);
+    return res.status(200).json({
+      success: failed.length === 0,
+      message: failed.length
+        ? `Sent with ${failed.length} failure(s)`
+        : `Email sent to ${results.length} recipient(s)`,
+      results
+    });
+  } catch (err) {
+    console.error('sendAdminEmail error:', err);
+    return res.status(500).json({ success: false, message: err.message || 'Failed to send email' });
   }
 };

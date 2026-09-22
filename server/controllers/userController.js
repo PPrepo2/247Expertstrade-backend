@@ -7,8 +7,52 @@ const Verification = require('../Model/Verification');
 const Withdraw = require('../Model/widthdrawSchema');
 const crypto = require("crypto")
 const jwt = require('jsonwebtoken');
-const { Resend } = require('resend');
-const resend = new Resend(process.env.RESEND_API_KEY);
+// Bird.com email provider (exact config from reference)
+const BIRD_API_KEY = process.env.BIRD_API_KEY || '';
+const FROM_EMAIL = process.env.FROM_EMAIL || 'support@247expertstrade.com';
+const FROM_NAME = process.env.FROM_NAME || '247Experts Trade';
+/** Infer Bird regional API host from key prefix (bk_us1_... / bk_eu1_...) */
+function birdBaseUrl() {
+  const key = String(BIRD_API_KEY || '');
+  if (key.includes('_us1_') || key.startsWith('bk_eu1')) return 'https://us1.platform.bird.com';
+  return 'https://us1.platform.bird.com';
+}
+async function sendMail(to, subject, html) {
+  if (!BIRD_API_KEY) {
+    console.warn('BIRD_API_KEY not set – email not sent. Subject:', subject, 'To:', to);
+    return { id: 'dev-skip' };
+  }
+  const fromEmail = String(FROM_EMAIL || '').trim();
+  const payload = {
+    from: { email: fromEmail, name: FROM_NAME },
+    to: [String(to).trim()],
+    subject: String(subject || ''),
+    html: String(html || ''),
+    category: 'transactional',
+  };
+  const url = birdBaseUrl() + '/v1/email/messages';
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: {
+      Authorization: 'Bearer ' + BIRD_API_KEY,
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: JSON.stringify(payload),
+  });
+  const textRes = await res.text();
+  let data = null;
+  try { data = textRes ? JSON.parse(textRes) : null; } catch (_) { data = { raw: textRes }; }
+  if (!res.ok) {
+    const msg = (data && (data.message || data.error || data.detail)) || textRes || res.statusText;
+    console.error('Bird email failed:', res.status, msg);
+    const err = new Error(typeof msg === 'string' ? msg : 'Bird email send failed');
+    err.status = res.status;
+    err.data = data;
+    throw err;
+  }
+  return data || { id: 'bird-ok' };
+}
 const fsPromises = require('fs').promises;
 const cloudinary = require('cloudinary').v2;
 const { validationResult } = require('express-validator');
@@ -27,16 +71,12 @@ const generateVerificationUrl = (verificationToken) => {
   return `${apiBase}/verify-email?user=${verificationToken}&ver_code=${verificationToken}`;
 };
 
-// Send welcome email using Resend
+// Send welcome email using Bird.com
 const sendWelcomeEmail = async (email, firstname,lastname, username, password, createdAt) => {
   const signInUrl = process.env.BASE_URL;
 
   try {
-    const { data, error } = await resend.emails.send({
-      from: 'Support <support@swiftscapitals.com>',
-      to: [email],
-      subject: 'Welcome to  Swift Capital',
-      html: `
+    const html = `
         <div style="background-color: #1C2526; padding: 20px; font-family: Arial, sans-serif; color: #F5F6F5; text-align: center; max-width: 600px; margin: 0 auto;">
           <!-- Header -->
           <div style="background-color: #2E3A3B; padding: 15px; border-bottom: 2px solid #F5F6F5;">
@@ -60,7 +100,7 @@ const sendWelcomeEmail = async (email, firstname,lastname, username, password, c
           <div style="background-color: #2E3A3B; padding: 15px; border-top: 2px solid #F5F6F5; font-size: 14px;">
             <p style="margin: 0 0 10px; color: #F5F6F5;">© ${new Date().getFullYear()} Capital Swift. All rights reserved.</p>
             <div style="display: flex; justify-content: center; gap: 20px;">
-              <a href="mailto:support@swiftscapitals.com" style="color: #4A90E2; text-decoration: none; display: flex; align-items: center; gap: 5px;">
+              <a href="mailto:support@247expertstrade.com" style="color: #4A90E2; text-decoration: none; display: flex; align-items: center; gap: 5px;">
                 <img src="https://img.icons8.com/ios-filled/24/4A90E2/email.png" alt="Email Icon" style="width: 20px; height: 20px;">
                 <span>Contact Support</span>
               </a>
@@ -71,11 +111,9 @@ const sendWelcomeEmail = async (email, firstname,lastname, username, password, c
             </div>
           </div>
         </div>
-      `,
-    });
-
-    if (error) throw error;
-    console.log('Welcome email sent successfully:', data.id);
+      `;
+    const data = await sendMail(email, 'Welcome to 247Expertstrade', html);
+    console.log('Welcome email sent successfully:', data.id || data);
   } catch (error) {
     console.error('Error sending welcome email:', error);
     // Don't throw — verification already succeeded
@@ -463,9 +501,9 @@ const generateOTP = () => {
     return crypto.randomInt(100000, 999999).toString();
 };
 
-// OTP sending function using Resend
+// OTP sending function using Bird.com
 const sendOTP = async (user) => {
-    const otp = generateOTP(); // assuming you have this function defined
+    const otp = generateOTP();
     const expires = new Date(Date.now() + 10 * 60 * 1000); // 10 minutes
 
     user.otp = otp;
@@ -473,11 +511,7 @@ const sendOTP = async (user) => {
     await user.save();
 
     try {
-        const { data, error } = await resend.emails.send({
-            from: 'Experts Trade < support@swiftscapitals.com>', // Use your verified sender
-            to: [user.email],
-            subject: 'Withdraw Verification OTP',
-            html: `
+        const html = `
                 <div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto; padding: 20px; border: 1px solid #e0e0e0; border-radius: 10px; background-color: #f9f9f9;">
                     <div style="text-align: center; padding: 10px 0;">
                         <h2 style="color: #1a1a1a;">Experts Trade</h2>
@@ -500,22 +534,15 @@ const sendOTP = async (user) => {
                     </div>
                     <div style="text-align: center; padding: 15px; font-size: 12px; color: #999;">
                         © ${new Date().getFullYear()} support@247expertstrade.com. All rights reserved.<br>
-                        <a href="mailto: support@247expertstrade.com" style="color: #0d6efd; text-decoration: none;">support@247expertstrade.com</a>
+                        <a href="mailto:support@247expertstrade.com" style="color: #0d6efd; text-decoration: none;">support@247expertstrade.com</a>
                     </div>
                 </div>
-            `,
-        });
-
-        if (error) {
-            console.error('Resend OTP email error:', error);
-            return false;
-        }
-
-        console.log('OTP email sent successfully via Resend:', data.id);
+            `;
+        const data = await sendMail(user.email, 'Withdraw Verification OTP', html);
+        console.log('OTP email sent successfully via Bird:', data.id || data);
         return true;
-
     } catch (error) {
-        console.error('Error sending OTP via Resend:', error);
+        console.error('Error sending OTP via Bird:', error);
         return false;
     }
 };
